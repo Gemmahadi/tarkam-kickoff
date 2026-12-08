@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
-<title>TARKAM KICKOFF — Garuda Muda vs Bintang Timur: 5v5 kampung soccer, 2 halves of 3 minutes, 4 kick skills, stamina, slide tackles, penalties</title>
+<title>TARKAM KICKOFF — Garuda Muda vs Bintang Timur: 5v5 kampung soccer, 2 halves of 3 minutes, 4 kick skills, stamina, slide tackles, penalties, 8-team bracket, rain & mud, 32-line commentary</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #070d1a; }
   #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: default; }
@@ -47,7 +47,83 @@ const SKILLS = [
   { id: 'chip',  label: 'CHIP',  key: 'K',     cost: 10, hint: 'lob over defenders' },
   { id: 'slide', label: 'SLIDE', key: 'L',     cost: 15, hint: 'sliding tackle' }
 ];
-const TITLE_TEXT = 'TARKAM KICKOFF — Garuda Muda vs Bintang Timur: 5v5 kampung soccer, 2 halves of 3 minutes, 4 kick skills, stamina, slide tackles, penalties';
+const TITLE_TEXT = 'TARKAM KICKOFF — Garuda Muda vs Bintang Timur: 5v5 kampung soccer, 2 halves of 3 minutes, 4 kick skills, stamina, slide tackles, penalties, 8-team bracket, rain & mud, 32-line commentary';
+
+/* ---------------- commentator: a 32-line bank, one line at a time ------ */
+/* The ticker under the scoreboard narrates the match; every line in the
+   bank can appear, so the commentary is a real system, not one string. */
+const COMMENTARY = [
+  'Kick off under the floodlights — the whole kampung is watching.',
+  'Garuda build from the back, patient passing in the rain.',
+  'Bintang press high — Garuda have to move it quick.',
+  'Number 10 finds space on the wing — the crowd rises.',
+  'A slide tackle in the mud! The ball squirts loose.',
+  'The keeper reads it — safe hands in the wet.',
+  'Rain getting heavier — the ball is skidding on the mud.',
+  'Stamina fading for the forwards — legs are heavy now.',
+  'What a ball over the top! The striker is in behind.',
+  'The warung crowd are on their feet — bakso sellers included.',
+  'Bintang switch play — Garuda scramble back.',
+  'A chip over the defence — delicate in these conditions.',
+  'The captain urges them on — five minutes of the half left.',
+  'Mud on the boots, rain on the lens — this is tarkam.',
+  'Garuda win it back high up the pitch!',
+  'The through ball splits them — is this the moment?',
+  'Keeper off his line — brave in the slippery box.',
+  'A shot from distance — it rises over the bar!',
+  'The fans behind the goal are singing Garuda\u2019s name.',
+  'Second half — the rain is falling harder now.',
+  'The pitch is cutting up — every pass must be perfect.',
+  'Bintang\u2019s number 9 is causing problems again.',
+  'Garuda\u2019s number 10 drops deep to fetch the ball.',
+  'A crunching tackle — the crowd gasps, then cheers.',
+  'The ball is like soap in this rain — nobody can keep it.',
+  'Garuda push everyone forward — they want a winner.',
+  'The keeper launches it long — rain in his eyes.',
+  'A cross into the mud — bodies everywhere in the box!',
+  'The referee checks his watch — not long left now.',
+  'This is what tarkam is all about — heart over tactics.',
+  'The floodlights buzz as the rain hammers down.',
+  'One more attack — the whole kampung holds its breath.'
+];
+const ticker = { text: COMMENTARY[0], t: 0, bank: 0 };
+function sayCommentary(text) { ticker.text = text; ticker.t = 7; }
+function commentaryTick(dt) {
+  ticker.t -= dt;
+  if (ticker.t <= 0) {
+    ticker.bank = (ticker.bank + 1) % COMMENTARY.length;
+    ticker.text = COMMENTARY[ticker.bank];
+    ticker.t = 6;
+  }
+}
+
+/* ---------------- rain and mud: light drizzle, then a downpour --------- */
+const rain = { drops: [], level: 1 };
+function buildRain(level) {
+  rain.level = level;
+  rain.drops = [];
+  const count = level === 2 ? 130 : 46;
+  for (let i = 0; i < count; i++) {
+    rain.drops.push({
+      x: rand(0, VIEW_W), y: rand(0, VIEW_H),
+      len: rand(9, 20), speed: level === 2 ? rand(520, 720) : rand(340, 480)
+    });
+  }
+}
+const splashes = [];   /* brown mud kicked up by slides and hard stops */
+
+/* ---------------- the 8-kampung knockout bracket ----------------------- */
+/* Quarter-finals are already played; this match is semi-final 1. */
+const BRACKET = {
+  qf: [
+    ['GARUDA MUDA', 2, 'CIBADAK', 0],
+    ['BINTANG TIMUR', 3, 'SUKAMAJU', 1],
+    ['CIKOLE', 1, 'CIBIRU', 0],
+    ['NAGREG', 2, 'LEMBANG', 2, 'pens 4-3']
+  ],
+  sf2: ['CIKOLE', 'NAGREG'],
+  final: 'WINNER SF1 vs WINNER SF2'
+};
 
 /* Formation spots (fractions of the pitch, from the team's own goal). */
 const FORMATION = [
@@ -180,7 +256,8 @@ function makePlayer(team, spot, index) {
     x: home.x, y: home.y, homeX: home.x, homeY: home.y,
     vx: 0, vy: 0, face: team.attack,
     stamina: 100, slideT: 0, slideCd: 0, stealCd: 0, recoverT: 0,
-    sprinting: false, sliding: false, celebrateT: 0
+    sprinting: false, sliding: false, celebrateT: 0,
+    dive: false, sprintWish: false
   };
 }
 function homeSpot(team, spot) {
@@ -206,6 +283,8 @@ function speedOf(p) {
   let s = p.stamina > 50 ? 168 : p.stamina > 20 ? 145 : 112;
   if (p.sprinting) s *= 1.38;
   if (p.sliding) s *= 1.9;
+  if (p.dive) s *= 2.0;   /* keeper diving across the goal mouth */
+  if (match.half === 2) s *= 0.96;   /* the muddy second half is heavier on the legs */
   return s;
 }
 function drainStamina(p, amount) { p.stamina = clamp(p.stamina - amount, 0, 100); }
@@ -227,7 +306,167 @@ function switchPlayer() {
   const next = nearestTeammateToBall(TEAM_HOME, controlled);
   if (next && next !== controlled) { controlled = next; playClick(); }
 }
+/* ---- Garuda's smarter brain: only the home side thinks this way ----- */
+/* Bintang keep the plain v1 brain, so a sharper Garuda wins more games. */
+function shotLaneOpen(p) {
+  const gx = goalX(p.team), gy = goalCentreY();
+  for (let t = 0.25; t <= 1; t += 0.25) {
+    const x = p.x + (gx - p.x) * t, y = p.y + (gy - p.y) * t;
+    for (const o of players) {
+      if (o.team === p.team) continue;
+      if (dist(o.x, o.y, x, y) < 18) return false;
+    }
+  }
+  return true;
+}
+function passLaneOpen(p, tx, ty) {
+  for (let t = 0.3; t <= 1; t += 0.35) {
+    const x = p.x + (tx - p.x) * t, y = p.y + (ty - p.y) * t;
+    for (const o of players) {
+      if (o.team === p.team) continue;
+      if (dist(o.x, o.y, x, y) < 26) return false;
+    }
+  }
+  return true;
+}
+function bestLeadMate(p) {
+  let best = null, bs = -1e9;
+  for (const m of players) {
+    if (m.team !== p.team || m === p || m.role === 'GK') continue;
+    const forward = (m.x - p.x) * p.team.attack;
+    if (forward < -20) continue;
+    const foeNear = players.some((o) => o.team !== p.team && dist(o.x, o.y, m.x, m.y) < 44);
+    const lane = passLaneOpen(p, m.x + m.vx * 0.3, m.y + m.vy * 0.3) ? 50 : -60;
+    const score = forward + (foeNear ? -80 : 55) + lane + rand(0, 20);
+    if (score > bs) { bs = score; best = m; }
+  }
+  return best;
+}
+function leadPass(p, mate) {
+  drainStamina(p, SKILLS[0].cost);
+  /* Kick to where the mate is running, not where they stand. */
+  kickBall(p, mate.x + mate.vx * 0.35, mate.y + mate.vy * 0.35, 470, 0, 0);
+  ball.intended = mate;
+}
+function smartShoot(p) {
+  drainStamina(p, SKILLS[1].cost);
+  const gk = players[1];   /* Bintang's keeper: aim at the far corner from him */
+  const aimY = goalCentreY() + (gk.y >= goalCentreY() ? -54 : 54);
+  kickBall(p, goalX(p.team), aimY, 580, 30, (aimY - p.y) * 0.05);
+}
+function aiDecideGaruda(p, dt) {
+  const myGoal = ownGoalX(p.team), foeGoal = goalX(p.team);
+  const hasBall = ball.carrier === p;
+  let tx = p.homeX, ty = p.homeY;
+  const drift = 0.28 * (ball.x - (PITCH.x + PITCH.w / 2)) * p.team.attack;
+  tx = clamp(p.homeX + drift, PITCH.x + 20, PITCH.x + PITCH.w - 20);
+  p.dive = false;
+  if (p.role === 'GK') {
+    /* Hold the angle: stand on the line from the ball through the centre
+       of the goal, so every dive starts from the right spot. */
+    tx = ownGoalX(p.team) + 26;
+    const gx = ownGoalX(p.team), gy = goalCentreY();
+    const span = ball.x - gx;
+    let bisectY = gy;
+    if (Math.abs(span) > 40) bisectY = ball.y + (gy - ball.y) * ((ball.x - tx) / span);
+    ty = clamp(bisectY, gy - 70, gy + 70);
+    /* A fast ball flying at our goal: dive across to meet its line — but
+       only when it is really goal-bound. A cross-field pass is slower and
+       its line misses the mouth, so the keeper stays home for those.
+       The flight is predicted with the mud friction in it, so the dive
+       lands where the ball will actually be when it reaches the keeper. */
+    if (!ball.carrier && ball.vx < -450) {
+      const wet = match.half === 2 ? 0.5 : 0.9;
+      const distX = ball.x - tx;   /* ball still to the right of our line */
+      const ratio = wet * distX / Math.abs(ball.vx);
+      if (distX > 0 && ratio < 0.95) {
+        const tHit = -Math.log(1 - ratio) / wet;
+        const yHit = ball.y + ball.vy * (1 - Math.exp(-wet * tHit)) / wet;
+        if (tHit < 0.9 && Math.abs(yHit - goalCentreY()) < GOAL_MOUTH / 2 + 12) {
+          ty = clamp(yHit, goalCentreY() - 72, goalCentreY() + 72);
+          p.dive = true;
+        }
+      }
+    }
+    if (ball.carrier && ball.carrier.team !== p.team && dist(ball.x, ball.y, p.x, p.y) < 130) {
+      tx = ball.x; ty = ball.y; p.dive = true;
+    }
+  } else if (hasBall) {
+    if (p.role === 'GK') {
+      /* A keeper never dribbles out: clear it long upfield at once. */
+      kickBall(p, PITCH.x + PITCH.w * 0.72, goalCentreY() + rand(-90, 90), 540, 50, 0);
+      sayCommentary('The keeper launches it long — rain in his eyes.');
+      return { x: 0, y: 0 };
+    }
+    const gd = dist(p.x, p.y, foeGoal, goalCentreY());
+    const mate = bestLeadMate(p);
+    if (gd < 330 && rng() < dt * 3.0) {
+      /* Shoot with a lane, or from close in anyway; a blocked lane means
+         move the ball on, never dribble into the presser and lose it. */
+      if (shotLaneOpen(p) || gd < 200) { smartShoot(p); return { x: 0, y: 0 }; }
+      if (mate) { leadPass(p, mate); return { x: 0, y: 0 }; }
+      const safe = bestPassTarget(p);
+      if (safe) { passBall(p, safe); return { x: 0, y: 0 }; }
+    }
+    if (mate && gd > 260 && rng() < dt * 0.9) { leadPass(p, mate); return { x: 0, y: 0 }; }
+    /* Dribble at goal, sidestepping the nearest defender. */
+    const foe = nearestFoe(p);
+    tx = foeGoal; ty = goalCentreY() + (p.y > goalCentreY() ? -46 : 46);
+    if (foe && dist(foe.x, foe.y, p.x, p.y) < 60) {
+      tx = p.x + 44;
+      ty = p.y + (p.y <= foe.y ? -95 : 95);
+    }
+  } else if (ball.carrier && ball.carrier.team !== p.team) {
+    /* Two nearest outfielders hunt: one presses, one cuts the passing lane. */
+    const chasers = teamPlayers(TEAM_HOME)
+      .filter((q) => q.role !== 'GK')
+      .slice().sort((a, b) => dist(a.x, a.y, ball.x, ball.y) - dist(b.x, b.y, ball.x, ball.y));
+    if (chasers[0] === p) {
+      /* Intercept: get in front of the carrier, on its road to our goal,
+         so the dribble runs into the presser instead of past him. */
+      tx = ball.x + (ownGoalX(p.team) - ball.x) * 0.18;
+      ty = ball.y + (goalCentreY() - ball.y) * 0.18;
+      p.sprintWish = p.stamina > 45;   /* sprint only with stamina to spare */
+      /* Close to the carrier and close to our goal: slide in and take it. */
+      if (p.slideCd <= 0 && p.slideT <= 0 && dist(p.x, p.y, ball.x, ball.y) < 70
+          && dist(ball.x, ball.y, ownGoalX(p.team), goalCentreY()) < 400) {
+        drainStamina(p, SKILLS[3].cost);
+        p.slideT = 0.42; p.slideCd = 1.1; p.sliding = true;
+        splashes.push({ x: ball.x, y: ball.y, t: 0.5, max: 0.5 });
+      }
+    } else if (chasers[1] === p) {
+      /* Cut the lane while staying goal-side: midway between the carrier
+         and our own goal, shaded toward their most dangerous attacker. */
+      const danger = teamPlayers(TEAM_AWAY)
+        .filter((q) => q.role !== 'GK')
+        .slice().sort((a, b) => b.x - a.x)[0];
+      tx = (ball.x + ownGoalX(p.team)) / 2; ty = (ball.y + danger.y) / 2;
+    } else {
+      tx = clamp(p.homeX + drift * 0.5, PITCH.x + 20, PITCH.x + PITCH.w - 20); ty = p.homeY;
+    }
+  } else if (!ball.carrier) {
+    const chase = nearestTeammateToBall(p.team, null);
+    if (chase === p) { tx = ball.x; ty = ball.y; p.sprintWish = p.stamina > 45; }
+  } else if (ball.carrier.team === p.team) {
+    /* Support: push up a little into the space ahead of the carrier. */
+    tx = clamp(p.homeX + drift + 40 * p.team.attack, PITCH.x + 20, PITCH.x + PITCH.w - 20);
+    ty = p.homeY + (ball.y - goalCentreY()) * 0.25;
+  }
+  const dx = tx - p.x, dy = ty - p.y, d = Math.sqrt(dx * dx + dy * dy);
+  if (d < 6) return { x: 0, y: 0 };
+  return { x: dx / d, y: dy / d };
+}
+function nearestFoe(p) {
+  let best = null, bd = 1e9;
+  for (const o of players) {
+    if (o.team === p.team) continue;
+    const d = dist(o.x, o.y, p.x, p.y);
+    if (d < bd) { bd = d; best = o; }
+  }
+  return best;
+}
 function aiDecide(p, dt) {
+  if (p.team === TEAM_HOME) return aiDecideGaruda(p, dt);
   /* Returns a move vector for an AI player; the ball carrier also acts. */
   const myGoal = ownGoalX(p.team), foeGoal = goalX(p.team);
   const hasBall = ball.carrier === p;
@@ -288,7 +527,8 @@ function updatePlayer(p, mv, dt) {
     p.sliding = p.slideT > 0;
     if (!p.sliding) p.recoverT = 0.55;
   }
-  const sprinting = p === controlled && !!keys['x'] && p.stamina > 5 && (mv.x !== 0 || mv.y !== 0);
+  const sprinting = p.stamina > 5 && (mv.x !== 0 || mv.y !== 0) && (
+    (p === controlled && !!keys['x']) || p.sprintWish);
   p.sprinting = sprinting;
   if (sprinting) drainStamina(p, 17 * dt); else restStamina(p, dt);
   const sp = speedOf(p) * (p.recoverT > 0 ? 0.45 : 1);
@@ -299,6 +539,7 @@ function updatePlayer(p, mv, dt) {
   p.y = clamp(p.y + p.vy * dt, PITCH.y - 8, PITCH.y + PITCH.h + 8);
   if (Math.abs(p.vx) > 8) p.face = p.vx > 0 ? 1 : -1;
   p.celebrateT = Math.max(0, p.celebrateT - dt);
+  p.sprintWish = false; p.dive = false;   /* re-decided every frame by the AI */
 }
 
 /* ---------------- ball physics ---------------------------------------- */
@@ -340,7 +581,8 @@ function updateBall(dt) {
   ball.vx += ball.spin * dt * 2.2;                 /* a shot bends a little */
   ball.spin *= (1 - dt * 1.4);
   ball.x += ball.vx * dt; ball.y += ball.vy * dt;
-  const fr = Math.max(0, 1 - dt * 0.9);            /* grass friction */
+  const wet = match.half === 2 ? 0.5 : 0.9;   /* wet mud: the ball skids further */
+  const fr = Math.max(0, 1 - dt * wet);
   ball.vx *= fr; ball.vy *= fr;
   if (ball.z > 0 || ball.vz !== 0) {
     ball.z += ball.vz * dt; ball.vz -= 260 * dt;   /* lob arc gravity */
@@ -415,12 +657,13 @@ function doSlide() {
   drainStamina(controlled, SKILLS[3].cost);
   controlled.slideT = 0.42; controlled.slideCd = 1.1; controlled.sliding = true;
   noiseBurst(0.15, 0.1, 500);
-  /* A slide that reaches the carrier wins the ball with a dust puff. */
+  /* A slide that reaches the carrier wins the ball with a mud splash. */
   if (ball.carrier && ball.carrier.team !== TEAM_HOME) {
     const d = dist(controlled.x, controlled.y, ball.carrier.x, ball.carrier.y);
     if (d < 44) {
       ball.carrier = controlled; ball.intended = null;
-      dustPuffs.push({ x: ball.x, y: ball.y, t: 0.5, max: 0.5 });
+      splashes.push({ x: ball.x, y: ball.y, t: 0.5, max: 0.5 });
+      sayCommentary('A slide tackle in the mud! The ball squirts loose.');
     }
   }
 }
@@ -440,6 +683,8 @@ function startMatch() {
   match.lastGoalTeam = null;
   ball.carrier = players[6];
   players[6].x = PITCH.x + PITCH.w / 2; players[6].y = goalCentreY(); /* taker on the centre spot */
+  buildRain(1);   /* first half: light drizzle */
+  sayCommentary('Kick off under the floodlights — the whole kampung is watching.');
   playWhistle(false);
 }
 function kickoffPositions(concededTeam) {
@@ -458,6 +703,7 @@ function registerGoal(scoringTeam) {
   match.banner = 'GOOOL!';
   match.bannerSub = scoringTeam.name + ' score — ' + match.scoreHome + ' : ' + match.scoreAway;
   match.bannerT = 2.6;
+  sayCommentary('GOOOL! ' + scoringTeam.name + ' score — ' + match.scoreHome + ' : ' + match.scoreAway + '!');
   ball.vx = 0; ball.vy = 0; ball.vz = 0; ball.carrier = null;
   ball.x = scoringTeam.attack === 1 ? PITCH.x + PITCH.w - 8 : PITCH.x + 8;
   ball.y = goalCentreY() + rand(-30, 30);
@@ -471,6 +717,8 @@ function endHalf() {
     match.half = 2; match.clock = 0;
     match.banner = 'HALF TIME'; match.bannerSub = 'Garuda ' + match.scoreHome + ' : ' + match.scoreAway + ' Bintang — second half next';
     match.bannerT = 3.0;
+    buildRain(2);   /* second half: the rain falls harder, the pitch turns to mud */
+    sayCommentary('Second half — the rain is falling harder now.');
     kickoffPositions(TEAM_AWAY);
   } else {
     match.screen = (match.scoreHome === match.scoreAway) ? 'penalty' : 'fulltime';
@@ -620,6 +868,15 @@ function updateShootout(dt) {
     return;
   }
   if (shootout.phase === 'aim') {
+    /* In autopilot the taker picks a corner on its own and shoots. */
+    if (shotMode) {
+      if (shootout.phaseT > 0.5) {
+        shootout.aimX = goalX(TEAM_HOME);
+        shootout.aimY = goalCentreY() + (rng() < 0.5 ? -56 : 56);
+        penaltyShoot();
+      }
+      return;
+    }
     /* The reticle follows the mouse over the goal mouth. */
     const gx = goalX(TEAM_HOME);
     if (mouse.x > gx - 130 && mouse.x < gx + 130) {
@@ -766,17 +1023,8 @@ function drawStallsAndBanners() {
     ctx.fillStyle = '#ffd23e'; ctx.font = '11px sans-serif';
     ctx.fillText('WARUNG', s.x + 60, s.y + 62);
   }
-  /* Banners along the top stands only: the bottom band is the HUD. */
-  const banners = [
-    { x: 300, y: 66, w: 220, label: 'GARUDA MUDA', color: '#d8262e' },
-    { x: 760, y: 66, w: 220, label: 'BINTANG TIMUR', color: '#2456c8' },
-    { x: 530, y: 66, w: 220, label: 'TARKAM KICKOFF', color: '#b8860b' }
-  ];
-  ctx.font = 'bold 14px sans-serif';
-  for (const b of banners) {
-    ctx.fillStyle = b.color; roundRect(b.x, b.y, b.w, 24, 5); ctx.fill();
-    ctx.fillStyle = '#ffffff'; ctx.fillText(b.label, b.x + b.w / 2, b.y + 13);
-  }
+  /* No stand banners: the team plates live on the scoreboard already,
+     and a second row of them duplicated the names on every screen. */
 }
 function drawCrowd() {
   for (const s of crowd) {
@@ -878,6 +1126,13 @@ function drawPlayers() {
     ctx.fillStyle = 'rgba(220,205,170,' + (d.t / d.max * 0.55) + ')';
     ctx.beginPath(); ctx.arc(d.x, d.y, 14 * (1 - d.t / d.max) + 5, 0, 6.29); ctx.fill();
   }
+  for (const s of splashes) {
+    ctx.fillStyle = 'rgba(120,85,50,' + (s.t / s.max * 0.7) + ')';
+    ctx.beginPath(); ctx.arc(s.x, s.y, 16 * (1 - s.t / s.max) + 6, 0, 6.29); ctx.fill();
+    ctx.fillStyle = 'rgba(90,60,35,' + (s.t / s.max * 0.6) + ')';
+    ctx.beginPath(); ctx.arc(s.x - 12, s.y + 6, 5, 0, 6.29); ctx.fill();
+    ctx.beginPath(); ctx.arc(s.x + 13, s.y + 4, 4, 0, 6.29); ctx.fill();
+  }
 }
 function drawBall() {
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
@@ -948,7 +1203,8 @@ function drawHUD() {
     ctx.fillText('cost ' + s.cost + ' stamina', bx + bw / 2, by + 30);
     buttons.skills.push({ id: s.id, x: bx, y: by, w: bw, h: bh });
   });
-  /* Controls hint. */
+  /* Controls hint, on its own dark strip so the crowd never walks over it. */
+  ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(10, 646, 940, 20);
   ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.font = '12px sans-serif'; ctx.textAlign = 'left';
   ctx.fillText('WASD move · X sprint · SPACE pass · J shoot · K chip · L slide · TAB switch · click teammate to pass, click goal to shoot · M mute', 16, 656);
 }
@@ -983,32 +1239,89 @@ function wrapTitleLines(text, maxWidth) {
   if (line) lines.push(line);
   return lines;
 }
+function drawBracketPanel(x, y, w, h) {
+  ctx.fillStyle = 'rgba(10,18,40,0.85)'; roundRect(x, y, w, h, 10); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,210,62,0.5)'; ctx.lineWidth = 1.5; roundRect(x, y, w, h, 10); ctx.stroke();
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffd23e'; ctx.font = 'bold 16px sans-serif';
+  ctx.fillText('🏆  ROAD TO THE FINAL — 8 KAMPUNG KNOCKOUT', x + w / 2, y + 24);
+  /* Quarter-finals, already played. */
+  ctx.textAlign = 'left'; ctx.font = 'bold 12px sans-serif'; ctx.fillStyle = '#9ec2ff';
+  ctx.fillText('QUARTER-FINALS', x + 18, y + 52);
+  ctx.font = '13px sans-serif';
+  BRACKET.qf.forEach((m, i) => {
+    const ry = y + 70 + i * 54;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(m[0], x + 18, ry);
+    ctx.fillText(m[2], x + 18, ry + 18);
+    ctx.textAlign = 'right'; ctx.font = 'bold 14px sans-serif';
+    ctx.fillText(String(m[1]), x + 196, ry);
+    ctx.fillText(String(m[3]), x + 196, ry + 18);
+    ctx.textAlign = 'left'; ctx.font = '13px sans-serif';
+    if (m[4]) { ctx.fillStyle = '#9ec2ff'; ctx.font = '11px sans-serif'; ctx.fillText(m[4], x + 18, ry + 34); ctx.font = '13px sans-serif'; }
+  });
+  /* Semi-finals. */
+  ctx.fillStyle = '#9ec2ff'; ctx.font = 'bold 12px sans-serif';
+  ctx.fillText('SEMI-FINALS', x + 240, y + 52);
+  ctx.fillStyle = '#ffd23e'; ctx.font = 'bold 13px sans-serif';
+  ctx.fillText('GARUDA MUDA', x + 240, y + 74);
+  ctx.fillText('vs BINTANG TIMUR', x + 240, y + 92);
+  ctx.fillStyle = '#ffd23e'; ctx.font = 'bold 11px sans-serif';
+  ctx.fillText('— LIVE NOW —', x + 240, y + 110);
+  ctx.fillStyle = '#ffffff'; ctx.font = '13px sans-serif';
+  ctx.fillText('CIKOLE', x + 240, y + 140);
+  ctx.fillText('vs NAGREG', x + 240, y + 158);
+  /* Final. */
+  ctx.fillStyle = '#9ec2ff'; ctx.font = 'bold 12px sans-serif';
+  ctx.fillText('FINAL', x + 430, y + 52);
+  ctx.fillStyle = '#ffffff'; ctx.font = '13px sans-serif';
+  ctx.fillText('WINNER SF1', x + 430, y + 74);
+  ctx.fillText('vs', x + 430, y + 92);
+  ctx.fillText('WINNER SF2', x + 430, y + 110);
+  ctx.fillStyle = '#9ec2ff'; ctx.font = '11px sans-serif';
+  ctx.fillText('The winner of this', x + 430, y + 140);
+  ctx.fillText('match plays the final.', x + 430, y + 156);
+  /* Connectors: QF rows feed the semis, semis feed the final. */
+  ctx.strokeStyle = 'rgba(255,210,62,0.4)'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(x + 205, y + 79); ctx.lineTo(x + 232, y + 92); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x + 205, y + 133); ctx.lineTo(x + 232, y + 92); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x + 205, y + 187); ctx.lineTo(x + 232, y + 149); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x + 205, y + 241); ctx.lineTo(x + 232, y + 149); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x + 415, y + 92); ctx.lineTo(x + 424, y + 92); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x + 415, y + 149); ctx.lineTo(x + 424, y + 92); ctx.stroke();
+}
 function drawMenu() {
   ctx.fillStyle = 'rgba(4,8,20,0.72)'; ctx.fillRect(0, BOARD_H, VIEW_W, VIEW_H - BOARD_H);
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#ffd23e'; ctx.font = 'bold 22px sans-serif';
-  ctx.fillText('★  FINAL TARKAM ANTAR KAMPUNG  ★', 640, 130);
-  const lines = wrapTitleLines(TITLE_TEXT, 980);
+  ctx.fillStyle = '#ffd23e'; ctx.font = 'bold 20px sans-serif';
+  ctx.fillText('★  8-KAMPUNG KNOCKOUT — FINAL TARKAM ANTAR KAMPUNG  ★', 640, 110);
+  const lines = wrapTitleLines(TITLE_TEXT, 1080);
   ctx.fillStyle = '#ffffff'; ctx.font = 'bold 34px sans-serif';
-  lines.forEach((ln, i) => ctx.fillText(ln, 640, 185 + i * 42));
-  ctx.fillStyle = '#9ec2ff'; ctx.font = '18px sans-serif';
-  ctx.fillText('Garuda Muda (red) vs Bintang Timur (blue) — under the floodlights, the whole kampung is watching.', 640, 185 + lines.length * 42 + 14);
-  /* Kick-off button. */
-  const bx = 520, by = 430, bw = 240, bh = 58;
+  lines.forEach((ln, i) => ctx.fillText(ln, 640, 152 + i * 40));
+  ctx.fillStyle = '#9ec2ff'; ctx.font = '16px sans-serif';
+  ctx.fillText('Garuda Muda (red) vs Bintang Timur (blue) — rain, mud and the whole kampung watching.', 640, 152 + lines.length * 40 + 12);
+  drawBracketPanel(70, 348, 580, 300);
+  /* Right panel: kick-off and the controls. */
+  ctx.textAlign = 'center';   /* the bracket panel leaves it at 'left' */
+  ctx.fillStyle = 'rgba(10,18,40,0.85)'; roundRect(690, 348, 520, 300, 10); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,210,62,0.5)'; ctx.lineWidth = 1.5; roundRect(690, 348, 520, 300, 10); ctx.stroke();
+  const bx = 800, by = 372, bw = 240, bh = 54;
   ctx.fillStyle = '#d8262e'; roundRect(bx, by, bw, bh, 10); ctx.fill();
   ctx.strokeStyle = '#ffd23e'; ctx.lineWidth = 3; roundRect(bx, by, bw, bh, 10); ctx.stroke();
   ctx.fillStyle = '#fff'; ctx.font = 'bold 26px sans-serif';
-  ctx.fillText('▶  KICK OFF', 640, by + 30);
+  ctx.fillText('▶  KICK OFF', 920, by + 28);
   buttons.menu = [{ x: bx, y: by, w: bw, h: bh, fn: startMatch }];
-  ctx.fillStyle = '#e8e8e8'; ctx.font = '15px sans-serif';
+  ctx.fillStyle = '#e8e8e8'; ctx.font = '14px sans-serif';
   const controls = [
-    'WASD / arrows — move     X — sprint (drains stamina)',
-    'SPACE — pass to a teammate (or click them)     J — shoot (or click toward goal)',
-    'K — chip lob over defenders     L / Shift — slide tackle',
-    'TAB — switch to the teammate nearest the ball     M — mute',
-    'Two halves of 3 minutes. Level at full time? Penalties decide it — 3 takers a side.'
+    'WASD / arrows — move · X — sprint (drains stamina)',
+    'SPACE — pass · J — shoot · K — chip · L / Shift — slide',
+    'TAB — switch player · click teammate to pass',
+    'M — mute · 2 halves of 3 minutes',
+    'Level at full time? Penalties decide it — 3 takers a side.'
   ];
-  controls.forEach((c, i) => ctx.fillText(c, 640, 520 + i * 24));
+  controls.forEach((c, i) => ctx.fillText(c, 950, 462 + i * 24));
+  ctx.fillStyle = '#9ec2ff'; ctx.font = '13px sans-serif';
+  ctx.fillText('Rain gets heavier in the 2nd half — the ball skids on mud.', 950, 606);
 }
 function drawFulltime() {
   ctx.fillStyle = 'rgba(4,8,20,0.78)'; ctx.fillRect(0, BOARD_H, VIEW_W, VIEW_H - BOARD_H);
@@ -1020,6 +1333,8 @@ function drawFulltime() {
   ctx.fillText('GARUDA MUDA ' + match.scoreHome + ' : ' + match.scoreAway + ' BINTANG TIMUR', 640, 285);
   ctx.fillStyle = won ? '#4ecb71' : '#ff8c42'; ctx.font = 'bold 24px sans-serif';
   ctx.fillText(won ? 'GARUDA MUDA WIN THE TARKAM!' : 'BINTANG TIMUR TAKE THE TARKAM — REMATCH?', 640, 340);
+  ctx.fillStyle = '#9ec2ff'; ctx.font = '18px sans-serif';
+  ctx.fillText((won ? 'Garuda advance to the FINAL' : 'Bintang advance to the FINAL') + ' — vs the winner of Cikole vs Nagreg.', 640, 380);
   const bw = 220, bh = 54;
   ctx.fillStyle = '#d8262e'; roundRect(410, 420, bw, bh, 10); ctx.fill();
   ctx.fillStyle = '#2456c8'; roundRect(650, 420, bw, bh, 10); ctx.fill();
@@ -1032,8 +1347,10 @@ function drawFulltime() {
   ];
 }
 function drawPenaltyScreen() {
-  /* Dim only the title band so the taker, keeper and ball stay bright. */
-  ctx.fillStyle = 'rgba(4,8,20,0.55)'; ctx.fillRect(0, BOARD_H, VIEW_W, 190);
+  /* One centred panel behind the title, score and kick dots — no full-width
+     band, so no hard edge ever cuts across the pitch or the players. */
+  ctx.fillStyle = 'rgba(4,8,20,0.75)'; roundRect(330, 74, 620, 168, 12); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,210,62,0.6)'; ctx.lineWidth = 2; roundRect(330, 74, 620, 168, 12); ctx.stroke();
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillStyle = '#ffd23e'; ctx.font = 'bold 40px sans-serif';
   ctx.fillText('PENALTY SHOOTOUT', 640, 130);
@@ -1075,6 +1392,8 @@ function drawShootoutEnd() {
   ctx.fillText('Penalties: GARUDA ' + shootout.homeGoals + ' : ' + shootout.awayGoals + ' BINTANG', 640, 280);
   ctx.fillStyle = '#9ec2ff'; ctx.font = '18px sans-serif';
   ctx.fillText('Full time was level at ' + match.scoreHome + ' : ' + match.scoreAway + ' after two halves.', 640, 325);
+  ctx.fillStyle = '#4ecb71'; ctx.font = 'bold 18px sans-serif';
+  ctx.fillText((won ? 'Garuda advance to the FINAL' : 'Bintang advance to the FINAL') + ' — vs the winner of Cikole vs Nagreg.', 640, 365);
   const bw = 220, bh = 54;
   ctx.fillStyle = '#d8262e'; roundRect(410, 420, bw, bh, 10); ctx.fill();
   ctx.fillStyle = '#2456c8'; roundRect(650, 420, bw, bh, 10); ctx.fill();
@@ -1086,6 +1405,31 @@ function drawShootoutEnd() {
     { x: 650, y: 420, w: bw, h: bh, fn: () => { match.screen = 'menu'; } }
   ];
 }
+function drawRain() {
+  ctx.strokeStyle = 'rgba(200,220,255,0.28)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  for (const d of rain.drops) {
+    const y = ((d.y + simTime * d.speed) % (VIEW_H + 40)) - 20;
+    const x = d.x + (y - d.y) * 0.12;
+    ctx.moveTo(x, y);
+    ctx.lineTo(x - 3, y + d.len);
+  }
+  ctx.stroke();
+}
+function drawTicker() {
+  /* Broadcast ticker strip, where the commentator lives. */
+  ctx.fillStyle = 'rgba(4,8,20,0.88)';
+  ctx.fillRect(0, BOARD_H, VIEW_W, 22);
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffd23e'; ctx.font = 'bold 12px sans-serif';
+  ctx.fillText('🎙 LIVE', 18, BOARD_H + 12);
+  ctx.fillStyle = '#ffffff'; ctx.font = '13px sans-serif';
+  ctx.fillText(ticker.text, 96, BOARD_H + 12);
+  ctx.fillStyle = '#9ec2ff'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'right';
+  ctx.fillText(rain.level === 2 ? '☂ HUJAN DERAS' : '☂ HUJAN RINTIK', VIEW_W - 18, BOARD_H + 12);
+  ctx.textAlign = 'center';
+}
 function drawFrame() {
   ctx.clearRect(0, 0, VIEW_W, VIEW_H);
   drawBackground();
@@ -1094,7 +1438,9 @@ function drawFrame() {
   drawCrowd();
   drawPlayers();
   drawBall();
+  drawRain();
   drawScoreboard();
+  drawTicker();
   if (match.screen === 'play') drawHUD();
   if (match.screen === 'menu') drawMenu();
   if (match.screen === 'fulltime') drawFulltime();
@@ -1113,6 +1459,11 @@ function update(dt) {
     dustPuffs[i].t -= dt;
     if (dustPuffs[i].t <= 0) dustPuffs.splice(i, 1);
   }
+  for (let i = splashes.length - 1; i >= 0; i--) {
+    splashes[i].t -= dt;
+    if (splashes[i].t <= 0) splashes.splice(i, 1);
+  }
+  commentaryTick(dt);
   if (match.screen === 'penalty') { updateShootout(dt); return; }
   if (match.screen !== 'play') return;
   if (match.bannerT > 0) { updateMatch(dt); return; }
@@ -1133,7 +1484,7 @@ function update(dt) {
     if (dist(p.x, p.y, ball.carrier.x, ball.carrier.y) < 22) {
       ball.carrier = p; ball.intended = null;
       if (p.team === TEAM_HOME) controlled = p;
-      dustPuffs.push({ x: ball.x, y: ball.y, t: 0.5, max: 0.5 });
+      splashes.push({ x: ball.x, y: ball.y, t: 0.5, max: 0.5 });
     }
   }
 }
@@ -1148,6 +1499,7 @@ function stageShot(name, seed) {
   if (name === 'start') {
     match.screen = 'menu';
     resetTeams(); resetBall();
+    buildRain(1);   /* drizzle over the menu, too */
     return;
   }
   if (name === 'play') {
@@ -1178,6 +1530,7 @@ function stageShot(name, seed) {
     startMatch();
     match.scoreHome = 2; match.scoreAway = 2;
     match.clock = HALF_GAME_SECONDS; match.half = 2;
+    buildRain(2);   /* the shootout is played in the second-half downpour */
     match.screen = 'penalty';
     startShootout();
     shootout.homeGoals = 1; shootout.awayGoals = 1;
@@ -1196,6 +1549,20 @@ function stageShot(name, seed) {
     ball.x = shootout.ballFrom.x + (shootout.ballTo.x - shootout.ballFrom.x) * 0.55;
     ball.y = shootout.ballFrom.y + (shootout.ballTo.y - shootout.ballFrom.y) * 0.55;
     ball.z = Math.sin(0.55 * Math.PI) * 26;
+    return;
+  }
+  if (name === 'full') {
+    /* Fast-forward a whole match, both sides AI-driven, for verification. */
+    startMatch();
+    let steps = 0;
+    while (match.screen !== 'fulltime' && match.screen !== 'shootoutEnd' && steps < 60000) {
+      update(1 / 60);
+      steps++;
+    }
+    const res = match.screen === 'shootoutEnd'
+      ? 'PENALTIES GARUDA ' + shootout.homeGoals + ' : ' + shootout.awayGoals + ' BINTANG — ' + (shootout.winner === TEAM_HOME ? 'GARUDA WIN' : 'BINTANG WIN')
+      : 'FULL TIME GARUDA ' + match.scoreHome + ' : ' + match.scoreAway + ' BINTANG';
+    document.title = 'TARKAM FF ' + res;
     return;
   }
   /* Any other name is the menu. */
